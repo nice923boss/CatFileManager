@@ -72,8 +72,10 @@ class FilePanel(FilePanelActionsMixin, FilePanelContextMenuMixin, QWidget):
         self.is_active = False
         self._workers = []  # zip / hash threads (panel_actions)
         self._history: list[str] = []
+        self._history_scroll: list[int] = []  # vertical scroll of each history entry
         self._history_index = -1
         self._navigating_history = False
+        self._pending_scroll: int | None = None  # applied once the new folder has loaded
         self._view_mode = "details"
         self._matcher = None  # current name filter
         self._hidden_rows: set[int] = set()
@@ -453,6 +455,11 @@ class FilePanel(FilePanelActionsMixin, FilePanelContextMenuMixin, QWidget):
         self.status_message.emit(f"面板 {self.panel_id + 1} 正在載入… 已讀取 {count} 項")
 
     def _on_scan_finished(self) -> None:
+        if self._pending_scroll is not None:
+            view = self.view()
+            view.executeDelayedItemsLayout()  # the scroll range must fit the new rows
+            view.verticalScrollBar().setValue(self._pending_scroll)
+            self._pending_scroll = None
         if self._pending_select:
             path, self._pending_select = self._pending_select, ""
             self._select_path(path)
@@ -517,6 +524,13 @@ class FilePanel(FilePanelActionsMixin, FilePanelContextMenuMixin, QWidget):
             self.current_path()
         ):
             self.search_bar._close()
+        if path != self.current_path():
+            # Back / Forward return to where that folder was scrolled; others start at the top.
+            if self._navigating_history:
+                self._pending_scroll = self._history_scroll[self._history_index]
+            else:
+                self._remember_scroll()
+                self._pending_scroll = 0
         self.tree._fallback_dir = path
         self.icons._fallback_dir = path
         self.model.set_root_path(path)
@@ -527,10 +541,22 @@ class FilePanel(FilePanelActionsMixin, FilePanelContextMenuMixin, QWidget):
         if not self._navigating_history:
             if self._history_index < len(self._history) - 1:
                 self._history = self._history[: self._history_index + 1]
+                self._history_scroll = self._history_scroll[: self._history_index + 1]
             if not self._history or self._history[-1] != path:
                 self._history.append(path)
+                self._history_scroll.append(0)
                 self._history_index = len(self._history) - 1
         self._update_nav_buttons()
+
+    def _remember_scroll(self) -> None:
+        """Store how far the shown folder is scrolled in its history entry."""
+        if not 0 <= self._history_index < len(self._history_scroll):
+            return
+        if self.model.is_loading() and self._pending_scroll is not None:
+            value = self._pending_scroll  # the list still shows the previous folder
+        else:
+            value = self.view().verticalScrollBar().value()
+        self._history_scroll[self._history_index] = value
 
     def current_path(self) -> str:
         return self.model.root_path()
@@ -572,18 +598,18 @@ class FilePanel(FilePanelActionsMixin, FilePanelContextMenuMixin, QWidget):
             self._rename(path)
 
     def _go_back(self) -> None:
-        if self._history_index > 0:
-            self._history_index -= 1
-            self._navigating_history = True
-            self.navigate_to(self._history[self._history_index])
-            self._navigating_history = False
-        self.activated.emit(self.panel_id)
+        self._go_history(-1)
 
     def _go_forward(self) -> None:
-        if self._history_index < len(self._history) - 1:
-            self._history_index += 1
+        self._go_history(1)
+
+    def _go_history(self, step: int) -> None:
+        target = self._history_index + step
+        if 0 <= target < len(self._history):
+            self._remember_scroll()
+            self._history_index = target
             self._navigating_history = True
-            self.navigate_to(self._history[self._history_index])
+            self.navigate_to(self._history[target])
             self._navigating_history = False
         self.activated.emit(self.panel_id)
 
