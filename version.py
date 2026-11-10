@@ -1,9 +1,16 @@
 """Application version and user-facing changelog (shown in the About dialog)."""
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 # Newest first: (version, [change lines in Traditional Chinese])
 CHANGELOG: list[tuple[str, list[str]]] = [
+    (
+        "1.2.1",
+        [
+            "按上一頁、下一頁會回到該資料夾原本的捲動位置，不再跳回最上方",
+            "進入新資料夾一律從清單頂端開始",
+        ],
+    ),
     (
         "1.2.0",
         [
