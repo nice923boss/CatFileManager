@@ -514,7 +514,7 @@ class FilePanel(FilePanelActionsMixin, FilePanelContextMenuMixin, QWidget):
     def _refresh(self) -> None:
         self.model.refresh()
 
-    def navigate_to(self, path: str) -> None:
+    def navigate_to(self, path: str, scroll: int = 0) -> None:
         if not os.path.isdir(path):
             return
         path = os.path.normpath(path)
@@ -525,12 +525,12 @@ class FilePanel(FilePanelActionsMixin, FilePanelContextMenuMixin, QWidget):
         ):
             self.search_bar._close()
         if path != self.current_path():
-            # Back / Forward return to where that folder was scrolled; others start at the top.
+            # Back / Forward return to where that folder was scrolled; others use `scroll`.
             if self._navigating_history:
                 self._pending_scroll = self._history_scroll[self._history_index]
             else:
                 self._remember_scroll()
-                self._pending_scroll = 0
+                self._pending_scroll = scroll
         self.tree._fallback_dir = path
         self.icons._fallback_dir = path
         self.model.set_root_path(path)
@@ -557,6 +557,14 @@ class FilePanel(FilePanelActionsMixin, FilePanelContextMenuMixin, QWidget):
         else:
             value = self.view().verticalScrollBar().value()
         self._history_scroll[self._history_index] = value
+
+    def _last_scroll_of(self, path: str) -> int:
+        """Scroll of the latest earlier history entry for `path`, or 0 if never shown."""
+        key = os.path.normcase(os.path.normpath(path))
+        for i in range(min(self._history_index, len(self._history)) - 1, -1, -1):
+            if os.path.normcase(self._history[i]) == key:
+                return self._history_scroll[i]
+        return 0
 
     def current_path(self) -> str:
         return self.model.root_path()
@@ -621,7 +629,8 @@ class FilePanel(FilePanelActionsMixin, FilePanelContextMenuMixin, QWidget):
         current = self.current_path()
         parent = os.path.dirname(current)
         if parent and parent != current:
-            self.navigate_to(parent)
+            # Like Back: return to where the parent was scrolled when last shown.
+            self.navigate_to(parent, self._last_scroll_of(parent))
         self.activated.emit(self.panel_id)
 
     def _open_item(self, path: str, index: QModelIndex) -> None:

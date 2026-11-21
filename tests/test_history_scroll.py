@@ -112,3 +112,37 @@ def test_back_from_short_folder(qapp, tree, mode):
     _settle(panel)
     assert bar.value() == outer
     panel.close()
+
+
+@pytest.mark.parametrize("mode", ["details", "icons"])
+def test_go_up_restores_parent_scroll(qapp, tree, mode):
+    panel = FilePanel(0, None)
+    panel.resize(600, 400)
+    panel.show()
+    panel.set_view_mode(mode)
+    panel.navigate_to(str(tree))
+    _settle(panel)
+    bar = panel.view().verticalScrollBar()
+    bar.setValue(bar.maximum() // 2)
+    outer = bar.value()
+    panel.navigate_to(str(tree / "zz_sub"))
+    _settle(panel)
+    bar.setValue(bar.maximum() // 3)
+    panel._go_up()
+    _settle(panel)
+    assert bar.value() == outer
+    panel.close()
+
+
+def test_go_up_to_unvisited_parent_starts_at_top(qapp, tree):
+    panel = FilePanel(0, None)
+    panel.resize(600, 400)
+    panel.show()
+    panel.navigate_to(str(tree / "zz_sub"))
+    _settle(panel)
+    bar = panel.view().verticalScrollBar()
+    bar.setValue(bar.maximum() // 2)
+    panel._go_up()
+    _settle(panel)
+    assert bar.value() == 0
+    panel.close()
