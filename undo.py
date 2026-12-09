@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 from send2trash import send2trash
 
-from copy_engine import same_drive
+from copy_engine import remove_path, same_drive
 from long_path import lp
 
 log = logging.getLogger(__name__)
@@ -95,8 +95,13 @@ def _move_back(src: str, dst: str) -> None:
         raise OSError(f"原位置已有同名項目：{os.path.basename(dst)}")
     if same_drive(src, dst):
         os.rename(lp(src), lp(dst))
+        return
+    # Not shutil.move: its plain rmtree cannot delete read-only files (.git objects).
+    if os.path.isdir(lp(src)):
+        shutil.copytree(lp(src), lp(dst), symlinks=True)
     else:
-        shutil.move(lp(src), lp(dst))
+        shutil.copy2(lp(src), lp(dst))
+    remove_path(src)
 
 
 def undo_entry(entry: UndoEntry) -> list[str]:

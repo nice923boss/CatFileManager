@@ -16,6 +16,7 @@ import hashlib
 import logging
 import os
 import shutil
+import stat
 import threading
 import time
 from collections import deque
@@ -96,6 +97,37 @@ def _recreate_link(src: str, dst: str) -> None:
         os.symlink(target, lp(dst), target_is_directory=os.path.isdir(lp(src)))
 
 
+# Windows refuses to delete or replace a read-only file (WinError 5). Git marks
+# every .git/objects file read-only, so clear the attribute once and retry.
+
+
+def _retry_writable(func, path: str, exc: BaseException) -> None:
+    """shutil.rmtree onexc handler."""
+    if not isinstance(exc, PermissionError) or _is_link(path):
+        raise exc  # a link's attribute change would hit its target
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
+def _remove_file(p: str) -> None:
+    try:
+        os.remove(p)
+    except PermissionError:
+        os.chmod(p, stat.S_IWRITE)
+        os.remove(p)
+
+
+def _replace(src: str, dst: str) -> None:
+    """os.replace that also overwrites a read-only target the user chose to replace."""
+    try:
+        os.replace(src, dst)
+    except PermissionError:
+        if not os.path.isfile(dst):
+            raise
+        os.chmod(dst, stat.S_IWRITE)
+        os.replace(src, dst)
+
+
 def remove_path(path: str) -> None:
     """Delete a file, a folder tree, or just a link (never its target)."""
     p = lp(path)
@@ -105,9 +137,9 @@ def remove_path(path: str) -> None:
         else:
             os.remove(p)
     elif os.path.isdir(p):
-        shutil.rmtree(p)
+        shutil.rmtree(p, onexc=_retry_writable)
     else:
-        os.remove(p)
+        _remove_file(p)
 
 
 def _plan_tree(src: str) -> list[_Step]:
@@ -250,10 +282,10 @@ class TransferWorker(QThread):
                     self._emit(name)
             shutil.copystat(lp(src), lp(part))
             self._verify(src, part, hasher)
-            os.replace(lp(part), lp(dst))
+            _replace(lp(part), lp(dst))
         except BaseException:
             try:
-                os.remove(lp(part))
+                _remove_file(lp(part))  # copystat may have made it read-only
             except OSError:
                 pass
             raise
@@ -408,7 +440,7 @@ class TransferWorker(QThread):
                         os.rename(lp(s), lp(d))
                     os.rmdir(lp(src))
                 else:
-                    os.replace(lp(src), lp(dst))
+                    _replace(lp(src), lp(dst))
             else:
                 os.rename(lp(src), lp(dst))
                 records.append(("moved", src, dst))

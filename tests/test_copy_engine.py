@@ -1,10 +1,11 @@
 """TransferWorker: conflicts, merge, move, verify, cancel, long paths, links."""
 
 import os
+import stat
 
 from conftest import make_junction
 
-from copy_engine import OVERWRITE, RENAME, SKIP, TransferWorker, unique_name
+from copy_engine import OVERWRITE, RENAME, SKIP, TransferWorker, remove_path, unique_name
 from long_path import lp
 
 
@@ -145,6 +146,47 @@ def test_long_path_copy(qapp, tmp_path):
     assert not result.errors
     copied = [os.path.join(r, n) for r, _, files in os.walk(lp(str(dest))) for n in files]
     assert len(copied) == 1
+
+
+def test_remove_path_deletes_read_only_files(tmp_path):
+    # Git marks .git/objects/** read-only; rmtree used to fail with WinError 5.
+    repo = tmp_path / "repo"
+    (repo / ".git" / "objects" / "00").mkdir(parents=True)
+    obj = repo / ".git" / "objects" / "00" / "abc"
+    obj.write_text("x")
+    os.chmod(obj, stat.S_IREAD)
+    single = tmp_path / "ro.txt"
+    single.write_text("y")
+    os.chmod(single, stat.S_IREAD)
+
+    remove_path(str(repo))
+    remove_path(str(single))
+    assert not repo.exists() and not single.exists()
+
+
+def test_move_cross_drive_removes_read_only_source(qapp, tmp_path, monkeypatch):
+    monkeypatch.setattr("copy_engine.same_drive", lambda a, b: False)  # force copy+delete
+    src = tmp_path / "src"
+    src.mkdir()
+    ro = src / "ro.txt"
+    ro.write_text("r")
+    os.chmod(ro, stat.S_IREAD)
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    result, _ = _run("move", [src], dest)
+    assert not result.errors
+    assert not src.exists() and (dest / "src" / "ro.txt").read_text() == "r"
+
+
+def test_overwrite_read_only_target(qapp, tmp_path):
+    (tmp_path / "a.txt").write_text("new")
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    target = dest / "a.txt"
+    target.write_text("old")
+    os.chmod(target, stat.S_IREAD)
+    result, _ = _run("copy", [tmp_path / "a.txt"], dest, OVERWRITE)
+    assert not result.errors and target.read_text() == "new"
 
 
 def test_nested_junction_recreated_not_followed(qapp, tmp_path):
