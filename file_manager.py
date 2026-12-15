@@ -24,6 +24,7 @@ from theme import build_palette, build_stylesheet
 from transfer_ui import OperationQueue, QueueWindow, format_bytes
 from tree_panel import TreePanel
 from undo import undo_stack
+from window_placement import center_on, is_reachable
 
 # A13: which panels each layout shows.
 LAYOUTS = {
@@ -60,6 +61,11 @@ class FileManagerWindow(QMainWindow):
         search_history.load(self.prefs.get("search_history", []))
         search_history.changed.connect(self._on_search_history_changed)
         QGuiApplication.styleHints().colorSchemeChanged.connect(self._on_system_theme_changed)
+        # Unplugging a monitor can strand the window off-screen; pull it back once
+        # Windows has settled the new layout.
+        app = QGuiApplication.instance()
+        app.screenRemoved.connect(lambda _s: QTimer.singleShot(500, self.ensure_on_screen))
+        app.primaryScreenChanged.connect(lambda _s: QTimer.singleShot(500, self.ensure_on_screen))
 
     # --- UI ---
 
@@ -339,6 +345,7 @@ class FileManagerWindow(QMainWindow):
         self.setGeometry(
             w.get("x", 100), w.get("y", 100), w.get("width", 1400), w.get("height", 800)
         )
+        self.ensure_on_screen()  # saved position may be on a monitor that is gone
 
         # I03: last-used folders, or the fixed folders chosen in settings
         last = s.get("panels", {})
@@ -363,6 +370,22 @@ class FileManagerWindow(QMainWindow):
 
         self.tree_panel.favorites.load_favorites(s.get("favorites", []))
         self._set_active_panel(self.active_panel_id)
+
+    def ensure_on_screen(self) -> None:
+        """Move the window to the primary screen if its title bar is on no screen."""
+        primary = QGuiApplication.primaryScreen()
+        screens = [sc.availableGeometry() for sc in QGuiApplication.screens()]
+        if primary is None or not screens:
+            return
+        if is_reachable(self.frameGeometry(), screens):
+            return
+        maximized = self.isMaximized()
+        if maximized:
+            self.showNormal()
+        normal = self.normalGeometry() if maximized else self.geometry()
+        self.setGeometry(center_on(normal, primary.availableGeometry()))
+        if maximized:
+            self.showMaximized()
 
     def _schedule_auto_save(self, _panel_id: int = 0):
         """Restart the debounce timer so state is saved 1s after the last change."""

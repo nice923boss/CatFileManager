@@ -95,7 +95,8 @@ def main():
     def _on_new_connection():
         conn = server.nextPendingConnection()
         if conn:
-            # Bring existing window to front
+            # Bring existing window to front (back onto a screen if one was unplugged)
+            window.ensure_on_screen()
             window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
             window.raise_()
             window.activateWindow()
