@@ -168,9 +168,16 @@ class _FileIconView(_DropMixin, QListView):
 
 
 class _RenameLineEdit(QLineEdit):
-    """QLineEdit with Shift+Up (select to start) and Shift+Down (select to end)."""
+    """QLineEdit with Up/Down (jump to start/end) and Shift+Up/Down (select to start/end)."""
 
     def keyPressEvent(self, event):
+        mods = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        if event.key() == Qt.Key.Key_Up and mods == Qt.KeyboardModifier.NoModifier:
+            self.home(False)
+            return
+        if event.key() == Qt.Key.Key_Down and mods == Qt.KeyboardModifier.NoModifier:
+            self.end(False)
+            return
         if event.key() == Qt.Key.Key_Up and event.modifiers() == Qt.KeyboardModifier.ShiftModifier:
             self.setSelection(0, self.cursorPosition())
             return

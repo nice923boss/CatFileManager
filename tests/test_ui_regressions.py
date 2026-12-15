@@ -105,3 +105,21 @@ def test_dialogs_keep_title_bar_close_button(qapp, tmp_path):
     ]
     for dlg in dialogs:
         assert dlg.windowFlags() & Qt.WindowType.WindowCloseButtonHint, type(dlg).__name__
+
+
+def test_rename_edit_up_down_jump_to_ends(qapp):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from panel_widgets import _RenameLineEdit
+
+    edit = _RenameLineEdit("報告_審稿.docx")
+    edit.setSelection(0, 7)
+    QTest.keyClick(edit, Qt.Key.Key_Up)
+    assert edit.cursorPosition() == 0 and not edit.hasSelectedText()
+    QTest.keyClick(edit, Qt.Key.Key_Down)
+    assert edit.cursorPosition() == len(edit.text()) and not edit.hasSelectedText()
+
+    edit.setCursorPosition(3)
+    QTest.keyClick(edit, Qt.Key.Key_Up, Qt.KeyboardModifier.ShiftModifier)
+    assert edit.selectedText() == "報告_"

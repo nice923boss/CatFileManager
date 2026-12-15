@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
-    QInputDialog,
     QLabel,
     QMessageBox,
     QVBoxLayout,
@@ -330,8 +329,8 @@ class FilePanelActionsMixin:
         else:
             default_name = os.path.basename(parent_dir) + ".zip"
 
-        zip_name, ok = QInputDialog.getText(self, "壓縮成 ZIP", "ZIP 檔名：", text=default_name)
-        if not ok or not zip_name.strip():
+        zip_name = self._ask_name("壓縮成 ZIP", "ZIP 檔名：", default_name)
+        if not zip_name or not zip_name.strip():
             return
         zip_name = zip_name.strip()
         if not zip_name.lower().endswith(".zip"):
@@ -450,16 +449,13 @@ class FilePanelActionsMixin:
         else:
             self.status_message.emit(f"解壓縮完成：{extracted} 個壓縮檔")
 
-    def _rename(self, path: str):
-        old_name = os.path.basename(path)
-        is_lnk = old_name.lower().endswith(".lnk")
-        display_name = old_name[:-4] if is_lnk else old_name
-
+    def _ask_name(self, title: str, label: str, text: str) -> str | None:
+        """Name prompt with _RenameLineEdit keys; the stem (no extension) starts selected."""
         dlg = QDialog(self)
-        dlg.setWindowTitle("重新命名")
+        dlg.setWindowTitle(title)
         layout = QVBoxLayout(dlg)
-        layout.addWidget(QLabel("新名稱："))
-        line_edit = _RenameLineEdit(display_name)
+        layout.addWidget(QLabel(label))
+        line_edit = _RenameLineEdit(text)
         layout.addWidget(line_edit)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -469,16 +465,25 @@ class FilePanelActionsMixin:
         layout.addWidget(buttons)
         dlg.setMinimumWidth(350)
 
-        # Select filename without extension
-        dot_idx = display_name.rfind(".")
+        dot_idx = text.rfind(".")
         if dot_idx > 0:
             line_edit.setSelection(0, dot_idx)
         else:
             line_edit.selectAll()
 
         if dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return line_edit.text()
+
+    def _rename(self, path: str):
+        old_name = os.path.basename(path)
+        is_lnk = old_name.lower().endswith(".lnk")
+        display_name = old_name[:-4] if is_lnk else old_name
+
+        answer = self._ask_name("重新命名", "新名稱：", display_name)
+        if answer is None:
             return
-        new_name = line_edit.text().strip()
+        new_name = answer.strip()
         if new_name and new_name != display_name:
             if is_lnk and not new_name.lower().endswith(".lnk"):
                 new_name = new_name + ".lnk"
@@ -530,8 +535,8 @@ class FilePanelActionsMixin:
         undo_stack.push(f"批次重新命名 {len(records)} 個項目", records)
 
     def _new_folder(self, parent_dir: str):
-        name, ok = QInputDialog.getText(self, "新增資料夾", "資料夾名稱：", text="新資料夾")
-        if ok and name:
+        name = self._ask_name("新增資料夾", "資料夾名稱：", "新資料夾")
+        if name:
             new_path = os.path.join(parent_dir, name)
             try:
                 os.makedirs(new_path, exist_ok=False)
@@ -542,8 +547,8 @@ class FilePanelActionsMixin:
                 self.status_message.emit(f"建立失敗：{e}")
 
     def _new_textfile(self, parent_dir: str):
-        name, ok = QInputDialog.getText(self, "新增記事本", "檔案名稱：", text="新檔案.txt")
-        if ok and name:
+        name = self._ask_name("新增記事本", "檔案名稱：", "新檔案.txt")
+        if name:
             if not os.path.splitext(name)[1]:
                 name += ".txt"
             new_path = os.path.join(parent_dir, name)
