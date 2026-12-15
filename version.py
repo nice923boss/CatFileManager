@@ -1,9 +1,15 @@
 """Application version and user-facing changelog (shown in the About dialog)."""
 
-VERSION = "1.2.2"
+VERSION = "1.2.3"
 
 # Newest first: (version, [change lines in Traditional Chinese])
 CHANGELOG: list[tuple[str, list[str]]] = [
+    (
+        "1.2.3",
+        [
+            "拔掉外接螢幕後，視窗自動移回主螢幕；再次點擊程式圖示也會把視窗拉回畫面內",
+        ],
+    ),
     (
         "1.2.2",
         [
