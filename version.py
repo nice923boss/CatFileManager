@@ -1,9 +1,17 @@
 """Application version and user-facing changelog (shown in the About dialog)."""
 
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 
 # Newest first: (version, [change lines in Traditional Chinese])
 CHANGELOG: list[tuple[str, list[str]]] = [
+    (
+        "1.2.2",
+        [
+            "編輯檔名時按上鍵跳到最前面、下鍵跳到最後（新增資料夾、記事本、ZIP 檔名同樣適用）",
+            "回到上一層時回到上層資料夾原本的捲動位置",
+            "永久刪除與移動可處理唯讀檔（如 .git 資料夾）",
+        ],
+    ),
     (
         "1.2.1",
         [
