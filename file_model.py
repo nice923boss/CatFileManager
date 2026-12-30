@@ -508,15 +508,18 @@ class DirectoryModel(QAbstractItemModel):
                 icon_loader().request(entry.path, self._icon_size, not thumb)
                 return self._ext_icon(entry, ext)
             _file_icon_cache.move_to_end(key)
+            # Not stored on the entry: that would keep evicted images in memory.
+            return self._badged(entry, ext, icon)
         else:
             icon = self._ext_icon(entry, ext)
 
-        # .lnk shortcuts get the same arrow badge as junctions (A15)
-        if entry.is_link or ext == ".lnk":
-            icon = with_link_overlay(icon)
+        entry._icon = self._badged(entry, ext, icon)
+        return entry._icon
 
-        entry._icon = icon
-        return icon
+    @staticmethod
+    def _badged(entry: FileEntry, ext: str, icon: QIcon) -> QIcon:
+        """.lnk shortcuts get the same arrow badge as junctions (A15)."""
+        return with_link_overlay(icon) if entry.is_link or ext == ".lnk" else icon
 
     @staticmethod
     def _ext_icon(entry: FileEntry, ext: str) -> QIcon:

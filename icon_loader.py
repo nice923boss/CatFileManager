@@ -168,11 +168,12 @@ class _Worker(QThread):
                 if job is None:
                     return
                 path, size, icon_only = job
-                img = shell_image(path, size, icon_only)
-                if img is not None and not img.isNull():
-                    self.loaded.emit(path, size, icon_only, img)
-        except Exception:
-            log.exception("Icon loader thread crashed")
+                try:
+                    img = shell_image(path, size, icon_only)
+                    if img is not None and not img.isNull():
+                        self.loaded.emit(path, size, icon_only, img)
+                except Exception:  # one bad file must not stop every later icon
+                    log.exception("Icon load failed: %s", path)
         finally:
             _ole32.CoUninitialize()
 
