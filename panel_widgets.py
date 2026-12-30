@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QListView,
     QPushButton,
     QScrollArea,
+    QStyledItemDelegate,
     QToolTip,
     QTreeView,
     QWidget,
@@ -146,6 +147,18 @@ class _FileTreeView(_DropMixin, QTreeView):
         self._init_drag_drop()
 
 
+class _FixedIconDelegate(QStyledItemDelegate):
+    """Gives every picture the full icon box, whatever its shape.
+
+    The view sizes all items like its last one; if that is a wide thumbnail,
+    taller pictures (and placeholders) would otherwise cover their own name.
+    """
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        option.decorationSize = QSize(_FileIconView.ICON_SIZE, _FileIconView.ICON_SIZE)
+
+
 class _FileIconView(_DropMixin, QListView):
     """Large-icon view with thumbnails (A02); shares the panel's model and selection."""
 
@@ -164,6 +177,7 @@ class _FileIconView(_DropMixin, QListView):
         self.setWordWrap(True)
         self.setUniformItemSizes(True)
         self.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.setItemDelegate(_FixedIconDelegate(self))
         self._init_drag_drop()
 
 

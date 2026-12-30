@@ -285,9 +285,10 @@ class FilePanelActionsMixin:
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
+            records = trash_records(paths)
             ok, msg = delete_to_trash(paths)
-            gone = [p for p in paths if not os.path.lexists(p)]
-            undo_stack.push(f"刪除 {len(gone)} 個項目", trash_records(gone))
+            gone = [rec for rec in records if not os.path.lexists(rec[1])]
+            undo_stack.push(f"刪除 {len(gone)} 個項目", gone)
             self._refresh_all_panels()
             self.status_message.emit(msg if ok else f"刪除失敗：{msg}")
 

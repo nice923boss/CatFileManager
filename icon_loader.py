@@ -8,15 +8,23 @@ only QImage (thread-safe) crosses back to the GUI thread.
 
 import ctypes
 import logging
-import queue
+import threading
+from collections.abc import Collection
 from ctypes import wintypes
 
-from PySide6.QtCore import QCoreApplication, QObject, QThread, Signal
+from PySide6.QtCore import QCoreApplication, QObject, QThread, QTimer, Signal
 from PySide6.QtGui import QImage
 
 log = logging.getLogger(__name__)
 
 SIIGBF_ICONONLY = 0x4
+
+# Waiting requests beyond this are dropped, oldest first; they are requested again
+# when next painted. Half the icon cache (file_model), so working through the
+# backlog cannot push the thumbnails on screen out of it.
+MAX_WAITING = 512
+
+Job = tuple[str, int, bool]  # path, size, icon_only
 
 
 class _GUID(ctypes.Structure):
@@ -153,10 +161,50 @@ def shell_image(path: str, size: int, icon_only: bool) -> QImage | None:
         _gdi32.DeleteObject(hbm)
 
 
+class _JobQueue:
+    """Waiting jobs, newest batch first; within a batch the order is kept.
+
+    Only what gets painted is requested, so the newest batch is what is on screen.
+    """
+
+    def __init__(self):
+        self._changed = threading.Condition()
+        self._jobs: list[Job] = []
+        self._closed = False
+
+    def put_first(
+        self, batch: Collection[Job], pending: Collection[Job]
+    ) -> tuple[list[Job], list[Job]]:
+        """Put `batch` ahead of everything waiting -> (jobs queued, old jobs dropped).
+
+        Jobs in `pending` that no longer wait here are being loaded (or failed): skipped.
+        """
+        with self._changed:
+            waiting = set(self._jobs)
+            queued = [job for job in batch if job in waiting or job not in pending]
+            front = set(queued)
+            jobs = queued + [job for job in self._jobs if job not in front]
+            keep = max(MAX_WAITING, len(queued))  # never drop what was just painted
+            self._jobs = jobs[:keep]
+            self._changed.notify()
+        return queued, jobs[keep:]
+
+    def get(self) -> Job | None:
+        """The next job (blocks while there is none), or None once closed."""
+        with self._changed:
+            self._changed.wait_for(lambda: self._jobs or self._closed)
+            return None if self._closed else self._jobs.pop(0)
+
+    def close(self) -> None:
+        with self._changed:
+            self._closed = True
+            self._changed.notify()
+
+
 class _Worker(QThread):
     loaded = Signal(str, int, bool, QImage)
 
-    def __init__(self, jobs: "queue.Queue[tuple[str, int, bool] | None]", parent=None):
+    def __init__(self, jobs: _JobQueue, parent=None):
         super().__init__(parent)
         self._jobs = jobs
 
@@ -189,26 +237,32 @@ class IconLoader(QObject):
 
     def __init__(self):
         super().__init__()
-        self._jobs: queue.Queue = queue.Queue()
-        self._pending: set[tuple[str, int, bool]] = set()
+        self._jobs = _JobQueue()
+        self._pending: set[Job] = set()  # queued, being loaded, or failed
+        self._batch: dict[Job, None] = {}  # requests since the last _send_batch, in order
+        self._batch_timer = QTimer(self)
+        self._batch_timer.setSingleShot(True)
+        self._batch_timer.setInterval(0)  # fires once the current repaint is done
+        self._batch_timer.timeout.connect(self._send_batch)
         self._worker = _Worker(self._jobs)
         self._worker.loaded.connect(self._on_loaded)
         self._worker.start()
 
     def request(self, path: str, size: int, icon_only: bool = True) -> None:
-        key = (path, size, icon_only)
-        if key not in self._pending:
-            self._pending.add(key)
-            self._jobs.put(key)
+        """Queue an icon; whatever one repaint asks for loads before all earlier requests."""
+        self._batch[(path, size, icon_only)] = None
+        if not self._batch_timer.isActive():
+            self._batch_timer.start()
+
+    def _send_batch(self) -> None:
+        batch, self._batch = self._batch, {}
+        queued, dropped = self._jobs.put_first(batch, self._pending)
+        self._pending.update(queued)
+        self._pending.difference_update(dropped)
 
     def stop(self) -> None:
-        try:
-            while True:
-                self._jobs.get_nowait()
-        except queue.Empty:
-            pass
-        self._pending.clear()
-        self._jobs.put(None)
+        self._batch_timer.stop()
+        self._jobs.close()
         self._worker.wait(2000)
 
     def _on_loaded(self, path: str, size: int, icon_only: bool, img: QImage):

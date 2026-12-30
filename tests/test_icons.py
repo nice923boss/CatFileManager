@@ -1,6 +1,7 @@
-"""Icon loader survives bad files; per-file icons and thumbnails stay within the cache cap."""
+"""Icon loader: visible first, survives bad files; cached icons stay within the cap."""
 
 import logging
+import threading
 from collections import OrderedDict
 
 import pytest
@@ -10,6 +11,7 @@ from PySide6.QtGui import QImage
 import file_model
 import icon_loader
 from file_model import DirectoryModel, FileEntry
+from panel_widgets import _FileIconView
 
 
 def _image(size=96):
@@ -49,6 +51,102 @@ def test_loader_continues_after_exception(qapp, monkeypatch, caplog, error):
     finally:
         loader.stop()
     assert loader._worker.isFinished()
+
+
+@pytest.fixture
+def held_loader(qapp, monkeypatch):
+    """A loader stuck on its first job until `release` is set; `started` lists loads in order."""
+    release, started = threading.Event(), []
+
+    def fake_shell_image(path, size, icon_only):
+        started.append(path)
+        release.wait(5)
+        return None if path == "broken" else _image(size)
+
+    monkeypatch.setattr(icon_loader, "shell_image", fake_shell_image)
+    loader = icon_loader.IconLoader()
+
+    def paint(*paths):
+        for path in paths:
+            loader.request(path, 96, False)
+        QCoreApplication.processEvents()  # end of this repaint
+
+    paint("first")
+    assert _wait_until(lambda: started == ["first"])
+    yield loader, paint, release, started
+    release.set()
+    loader.stop()
+    assert loader._worker.isFinished()
+
+
+def test_newest_repaint_loads_first(held_loader):
+    _, paint, release, started = held_loader
+    paint("old1", "old2")
+    paint("seen1", "seen2", "seen3")
+    release.set()
+    assert _wait_until(lambda: len(started) == 6)
+    assert started == ["first", "seen1", "seen2", "seen3", "old1", "old2"]
+
+
+def test_scrolling_back_moves_waiting_jobs_ahead(held_loader):
+    _, paint, release, started = held_loader
+    paint("a", "b", "c")
+    paint("d")
+    paint("b", "first", "c")  # "first" is being loaded: not queued twice
+    release.set()
+    assert _wait_until(lambda: len(started) == 5)
+    paint("end")
+    assert _wait_until(lambda: started[-1] == "end")
+    assert started == ["first", "b", "c", "d", "a", "end"]
+
+
+def test_backlog_is_limited_and_dropped_jobs_can_return(held_loader, monkeypatch):
+    _, paint, release, started = held_loader
+    monkeypatch.setattr(icon_loader, "MAX_WAITING", 3)
+    paint("old1", "old2")
+    paint("new1", "new2")  # over the limit: old2 goes
+    release.set()
+    assert _wait_until(lambda: len(started) == 4)
+    assert started == ["first", "new1", "new2", "old1"]
+    paint("old2")
+    assert _wait_until(lambda: started[-1] == "old2")
+
+
+def test_one_repaint_is_never_cut_short(held_loader, monkeypatch):
+    _, paint, release, started = held_loader
+    monkeypatch.setattr(icon_loader, "MAX_WAITING", 3)
+    screen = [f"s{i}" for i in range(10)]
+    paint(*screen)
+    release.set()
+    assert _wait_until(lambda: len(started) == 11)
+    assert started[1:] == screen
+
+
+def test_file_without_a_picture_is_tried_once(held_loader):
+    _, paint, release, started = held_loader
+    release.set()
+    paint("broken")
+    assert _wait_until(lambda: started[-1] == "broken")
+    paint("broken", "end")
+    assert _wait_until(lambda: started[-1] == "end")
+    assert started == ["first", "broken", "end"]
+
+
+def test_backlog_cannot_evict_what_is_on_screen():
+    assert icon_loader.MAX_WAITING * 2 <= file_model._FILE_ICON_CACHE_MAX
+
+
+@pytest.mark.parametrize("last", [(96, 54), (54, 96)])
+def test_name_fits_below_every_picture(small_cache, last):
+    """The view sizes all items like the last one, here a wide or a tall thumbnail."""
+    model, _ = small_cache
+    model._on_icon_loaded(model._entries[-1].path, 96, False, _image().scaled(*last))
+    view = _FileIconView()
+    view.setModel(model)
+    view.resize(600, 600)
+    view.doItemsLayout()
+    needed = _FileIconView.ICON_SIZE + view.fontMetrics().height()
+    assert view.visualRect(model.index(0, 0)).height() >= needed
 
 
 class _FakeLoader:

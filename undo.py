@@ -21,6 +21,10 @@ log = logging.getLogger(__name__)
 
 _FILETIME_EPOCH = 116444736000000000  # 1601-01-01 -> 1970-01-01 in 100 ns
 
+# Right after a delete the $I file can take a moment to appear (about 40 ms seen).
+_RESTORE_WAIT = 0.5  # seconds one undo may wait in total, however many files it restores
+_RETRY_EVERY = 0.02
+
 
 class UndoEntry(NamedTuple):
     label: str  # shown as "復原：<label>"
@@ -73,8 +77,12 @@ def find_in_recycle_bin(original: str, deleted_after: float) -> tuple[str, str] 
     return (best[1], best[2]) if best else None
 
 
-def restore_from_recycle_bin(original: str, deleted_after: float) -> None:
+def restore_from_recycle_bin(original: str, deleted_after: float, retry_until: float = 0.0) -> None:
+    """Put `original` back, looking for it again until `retry_until` (time.monotonic())."""
     found = find_in_recycle_bin(original, deleted_after)
+    while not found and time.monotonic() < retry_until:
+        time.sleep(_RETRY_EVERY)
+        found = find_in_recycle_bin(original, deleted_after)
     if not found:
         raise OSError(f"資源回收筒中找不到：{os.path.basename(original)}")
     r_path, i_path = found
@@ -107,6 +115,7 @@ def _move_back(src: str, dst: str) -> None:
 def undo_entry(entry: UndoEntry) -> list[str]:
     """Reverse one entry. Returns error messages (empty = fully undone)."""
     errors = []
+    retry_until = time.monotonic() + _RESTORE_WAIT
     for rec in reversed(entry.records):
         try:
             kind = rec[0]
@@ -115,7 +124,7 @@ def undo_entry(entry: UndoEntry) -> list[str]:
             elif kind == "created":
                 send2trash(os.path.normpath(rec[1]))
             elif kind == "trashed":
-                restore_from_recycle_bin(rec[1], rec[2])
+                restore_from_recycle_bin(rec[1], rec[2], retry_until)
         except OSError as e:
             errors.append(str(e))
             log.warning("Undo failed for %s: %s", rec, e)
@@ -145,6 +154,7 @@ class UndoStack:
 
 
 def trash_records(paths: list[str]) -> list[tuple]:
+    """Undo records for `paths`; call before deleting, as a big delete takes seconds."""
     now = time.time()
     return [("trashed", os.path.abspath(p), now) for p in paths]
 
